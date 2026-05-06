@@ -1,0 +1,66 @@
+name: OnePlus6 SukiSU Kernel Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      DEF_CONFIG:
+        description: 设备配置文件
+        default: enchilada_defconfig
+      KERNEL_BRANCH:
+        description: 内核源码分支
+        default: oneplus/SDM845_Q_10
+      ZIP_NAME:
+        description: 刷机包名称
+        default: OnePlus6_SukiSU_Kernel
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: 拉取一加6官方内核源码
+        uses: actions/checkout@v4
+        with:
+          repository: OnePlusOSS/android_kernel_oneplus_sdm845
+          branch: ${{ github.event.inputs.KERNEL_BRANCH }}
+          fetch-depth: 1
+
+      - name: 安装编译依赖
+        run: |
+          sudo apt update -y
+          sudo apt install -y build-essential bc bison flex libelf-dev zip unzip gcc-aarch64-linux-gnu
+
+      - name: 引入 SukiSU 内核注入
+        run: |
+          curl -LSs "https://raw.githubusercontent.com/SukiSU-Ultra/SukiSU-Ultra/main/kernel/setup.sh" | bash -s v0.9.5
+
+      - name: 内核配置
+        run: |
+          export ARCH=arm64
+          export CROSS_COMPILE=aarch64-linux-gnu-
+          make ${{ github.event.inputs.DEF_CONFIG }}
+          echo "CONFIG_KSU=y" >> .config
+          echo "CONFIG_KPM=y" >> .config
+          echo "CONFIG_SUSFS=y" >> .config
+
+      - name: 开始编译内核
+        run: |
+          export ARCH=arm64
+          export CROSS_COMPILE=aarch64-linux-gnu-
+          make -j$(nproc)
+          cp arch/arm64/boot/Image.gz-dtb ./
+
+      - name: 拉取AnyKernel3打包
+        run: |
+          git clone --depth=1 https://github.com/osm0sis/AnyKernel3
+          cd AnyKernel3
+          cp ../Image.gz-dtb .
+          zip -r ../${{ github.event.inputs.ZIP_NAME }}.zip *
+
+      - name: 上传编译好的刷机包
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ github.event.inputs.ZIP_NAME }}
+          path: ${{ github.event.inputs.ZIP_NAME }}.zip
