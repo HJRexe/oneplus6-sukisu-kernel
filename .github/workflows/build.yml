@@ -1,17 +1,6 @@
-name: OnePlus6 SukiSU Kernel Build
-
+name: OnePlus6 SukiSU Build
 on:
   workflow_dispatch:
-    inputs:
-      DEF_CONFIG:
-        description: 设备配置文件
-        default: enchilada_defconfig
-      KERNEL_BRANCH:
-        description: 内核源码分支
-        default: oneplus/SDM845_Q_10
-      ZIP_NAME:
-        description: 刷机包名称
-        default: OnePlus6_SukiSU_Kernel
 
 permissions:
   contents: write
@@ -20,47 +9,53 @@ jobs:
   build:
     runs-on: ubuntu-22.04
     steps:
-      - name: 拉取一加6官方内核源码
+      - name: Checkout kernel source
         uses: actions/checkout@v4
         with:
           repository: OnePlusOSS/android_kernel_oneplus_sdm845
-          branch: ${{ github.event.inputs.KERNEL_BRANCH }}
+          branch: oneplus/SDM845_Q_10
           fetch-depth: 1
 
-      - name: 安装编译依赖
+      - name: Install dependencies
         run: |
           sudo apt update -y
-          sudo apt install -y build-essential bc bison flex libelf-dev zip unzip gcc-aarch64-linux-gnu
+          sudo apt install -y build-essential bison flex libelf-dev bc zip unzip
 
-      - name: 引入 SukiSU 内核注入
+      - name: Download Clang 18
         run: |
-          curl -LSs "https://raw.githubusercontent.com/SukiSU-Ultra/SukiSU-Ultra/main/kernel/setup.sh" | bash -s v0.9.5
+          git clone --depth=1 https://github.com/llvm/llvm-project.git clang
+          cd clang
+          mkdir build && cd build
+          cmake -DLLVM_ENABLE_PROJECTS=clang -DCMAKE_BUILD_TYPE=Release -G "Unix Makefiles" ../llvm
+          make -j$(nproc)
+          echo "PATH=$PWD/bin:$PATH" >> $GITHUB_ENV
 
-      - name: 内核配置
+      - name: Apply SukiSU
+        run: |
+          curl -LSs https://raw.githubusercontent.com/SukiSU-Ultra/SukiSU-Ultra/main/kernel/setup.sh | bash -s v0.9.5
+
+      - name: Config kernel
         run: |
           export ARCH=arm64
-          export CROSS_COMPILE=aarch64-linux-gnu-
-          make ${{ github.event.inputs.DEF_CONFIG }}
+          make enchilada_defconfig
           echo "CONFIG_KSU=y" >> .config
           echo "CONFIG_KPM=y" >> .config
           echo "CONFIG_SUSFS=y" >> .config
 
-      - name: 开始编译内核
+      - name: Build kernel
         run: |
           export ARCH=arm64
-          export CROSS_COMPILE=aarch64-linux-gnu-
-          make -j$(nproc)
-          cp arch/arm64/boot/Image.gz-dtb ./
+          make -j$(nproc) LLVM=1 LLVM_IAS=1
 
-      - name: 拉取AnyKernel3打包
+      - name: AnyKernel3 Package
         run: |
           git clone --depth=1 https://github.com/osm0sis/AnyKernel3
+          cp arch/arm64/boot/Image.gz-dtb AnyKernel3/
           cd AnyKernel3
-          cp ../Image.gz-dtb .
-          zip -r ../${{ github.event.inputs.ZIP_NAME }}.zip *
+          zip -r ../OnePlus6-SukiSU.zip *
 
-      - name: 上传编译好的刷机包
+      - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ github.event.inputs.ZIP_NAME }}
-          path: ${{ github.event.inputs.ZIP_NAME }}.zip
+          name: OnePlus6-SukiSU-Kernel
+          path: OnePlus6-SukiSU.zip
